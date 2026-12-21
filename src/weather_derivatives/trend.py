@@ -6,8 +6,8 @@ Burn analysis prices a contract on the payoffs it *would have* paid in past year
 is warming, an old winter is colder than a winter of the contract year would be, so the raw
 history overstates cold-weather payoffs (HDD calls) and understates warm-weather ones.
 
-(i) Detection
--------------
+Detection
+---------
 :func:`fit_seasonal_trend` regresses the daily series on a linear time trend plus annual harmonics
 (the seasonal cycle). Daily temperature anomalies are strongly autocorrelated, so plain OLS standard
 errors are far too small; we use Newey-West (HAC) errors. :func:`fit_linear_trend` is the simple
@@ -18,18 +18,18 @@ The two treatments
 Both bring every historical year to the climate of a ``target`` year (normally the contract year)
 using the fitted slope ``b``. Year ``y`` is moved by ``b * (target - y)``.
 
-(ii) Act on the strike, :func:`trend_adjusted_strikes`. The data are left as they are. The trend is
+(i) Act on the strike, :func:`trend_adjusted_strikes`. The data are left as they are. The trend is
     fitted on the yearly index ``I_y`` (e.g. Q1 cold days) and each past year gets its own strike
     ``K_y = K - b_I * (target - y)``. Since ``max(I_y + b_I (target - y) - K, 0) = max(I_y - K_y, 0)``,
     this is the same as shifting the yearly index, done on the contract side.
 
-(iii) Act on the underlying, :func:`detrend`. The daily temperature is shifted,
+(ii) Act on the underlying, :func:`detrend`. The daily temperature is shifted,
     ``T*_t = T_t + b_T * (target - year(t))``, and the index is recomputed from ``T*``. The weather
     of each day (anomalies, cold spells) is kept; only the climate level moves.
 
 They agree when the index is linear in temperature (e.g. a mean temperature). They differ for
-threshold indices such as "days below 5 °C": (ii) assumes the index itself moves linearly with time,
-(iii) lets the threshold act on the shifted temperatures, which captures that a warming of 0.5 °C
+threshold indices such as "days below 5 °C": (i) assumes the index itself moves linearly with time,
+(ii) lets the threshold act on the shifted temperatures, which captures that a warming of 0.5 °C
 removes many cold days in a cold year and almost none in a mild one.
 """
 
@@ -78,10 +78,11 @@ class TrendFit:
         return self.level + self.slope * (np.asarray(years, dtype="float64") - self.origin)
 
     def summary(self) -> pd.Series:
+        """One row for a comparison table. The confidence interval is per decade, like ``slope / decade``."""
         lo, hi = self.conf_int()
         return pd.Series({
             "method": self.method, "n": self.n, "slope / year": self.slope, "slope / decade": self.per_decade,
-            "95% CI low": lo, "95% CI high": hi, "std error": self.stderr, "p-value": self.pvalue,
+            "95% CI low": 10.0 * lo, "95% CI high": 10.0 * hi, "std error": self.stderr, "p-value": self.pvalue,
         })
 
 
@@ -140,7 +141,7 @@ def _newey_west(X: np.ndarray, e: np.ndarray, lags: int) -> np.ndarray:
     return bread @ meat @ bread
 
 
-# ---- (ii) act on the strike ------------------------------------------------------------------------
+# ---- (i) act on the strike ------------------------------------------------------------------------
 def trend_adjusted_strikes(strike: float, index_by_year: pd.Series, target_year: int,
                            fit: TrendFit | None = None) -> pd.Series:
     """One strike per historical year, so that year's payoff is what it would be in ``target_year``'s climate.
@@ -154,7 +155,7 @@ def trend_adjusted_strikes(strike: float, index_by_year: pd.Series, target_year:
     return pd.Series(strike - fit.slope * (target_year - years), index=index_by_year.index, name="strike")
 
 
-# ---- (iii) act on the underlying ----------------------------------------------------------------
+# ---- (ii) act on the underlying ----------------------------------------------------------------
 def detrend(series: pd.Series, fit: TrendFit, target_year: int) -> pd.Series:
     """Move every day to ``target_year``'s climate: ``x*_t = x_t + b * (target_year - year(t))``.
 
