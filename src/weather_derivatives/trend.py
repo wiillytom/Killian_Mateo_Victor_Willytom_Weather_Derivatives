@@ -36,6 +36,7 @@ removes many cold days in a cold year and almost none in a mild one.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -143,16 +144,44 @@ def _newey_west(X: np.ndarray, e: np.ndarray, lags: int) -> np.ndarray:
 
 # ---- (i) act on the strike ------------------------------------------------------------------------
 def trend_adjusted_strikes(strike: float, index_by_year: pd.Series, target_year: int,
-                           fit: TrendFit | None = None) -> pd.Series:
+                           fit: TrendFit | None = None, slope: float | None = None) -> pd.Series:
     """One strike per historical year, so that year's payoff is what it would be in ``target_year``'s climate.
 
-    ``K_y = K - b * (target_year - y)``, with ``b`` the trend of ``index_by_year`` (fitted here with
-    :func:`fit_linear_trend` unless ``fit`` is given). For a cold-day index under warming ``b < 0``, so
-    old years get a higher strike and pay less, as they would in today's climate.
+    ``K_y = K - b * (target_year - y)``. The index slope ``b`` (index units per year) is, in order:
+    ``slope`` if given (e.g. from :func:`implied_index_slope`), else ``fit.slope``, else the OLS trend of
+    ``index_by_year`` itself (:func:`fit_linear_trend`). For a cold-day index under warming ``b < 0``,
+    so old years get a higher strike and pay less, as they would in today's climate.
     """
-    fit = fit or fit_linear_trend(index_by_year)
+    if fit is not None and slope is not None:
+        raise ValueError("Give fit or slope, not both.")
+    if slope is None:
+        slope = (fit or fit_linear_trend(index_by_year)).slope
     years = np.asarray(index_by_year.index, dtype="int64")
-    return pd.Series(strike - fit.slope * (target_year - years), index=index_by_year.index, name="strike")
+    return pd.Series(strike - slope * (target_year - years), index=index_by_year.index, name="strike")
+
+
+def implied_index_slope(temperature: pd.Series, temperature_fit: TrendFit,
+                        index_fn: Callable[[pd.Series], pd.Series], delta: float = 0.5) -> float:
+    """Index trend (units per year) implied by the *temperature* trend, for :func:`trend_adjusted_strikes`.
+
+    The slope of a yearly index fitted on its own few values is very noisy. Instead, measure how much
+    the index moves when the whole temperature series is shifted by ``± delta`` °C,
+
+        dI/dT = mean over years of [I(T + delta) - I(T - delta)] / (2 delta),
+
+    and convert the temperature trend: ``b_I = dI/dT * b_T``. With this slope the strike method uses the
+    same warming estimate as :func:`detrend`; what is left between the two is that the strike method
+    moves every year by the same average amount, while detrending lets each year react on its own
+    (more in winters with many days near a threshold).
+
+    ``index_fn`` maps a daily temperature series to one value per year, e.g.
+    ``lambda T: period_index(hdd(T))``.
+    """
+    if delta <= 0:
+        raise ValueError("delta must be positive.")
+    up, down = index_fn(temperature + delta), index_fn(temperature - delta)
+    sensitivity = float(((up - down) / (2.0 * delta)).mean())
+    return sensitivity * temperature_fit.slope
 
 
 # ---- (ii) act on the underlying ----------------------------------------------------------------

@@ -75,3 +75,32 @@ def test_detrend_moves_level_not_weather():
     np.testing.assert_allclose(d.diff().loc["2015-02"], s.diff().loc["2015-02"])  # day-to-day weather kept
     # Whole-year shifts leave only the trend inside each year (~b over 12 months): under 1 % of the slope.
     assert abs(fit_seasonal_trend(d).slope) < 0.01 * abs(fit.slope)
+
+
+def test_implied_slope_on_linear_index_equals_temperature_slope():
+    from weather_derivatives.trend import implied_index_slope
+
+    s = _synthetic()
+    fit = fit_seasonal_trend(s)
+    q1_mean = lambda t: t[t.index.month <= 3].groupby(t[t.index.month <= 3].index.year).mean()
+    assert implied_index_slope(s, fit, q1_mean) == pytest.approx(fit.slope)  # dI/dT = 1 for a mean
+    # With that slope, acting on the strike gives exactly the same payoffs as detrending.
+    I = q1_mean(s)
+    strikes = trend_adjusted_strikes(6.0, I, 2025, slope=implied_index_slope(s, fit, q1_mean))
+    detrended = q1_mean(detrend(s, fit, 2025))
+    np.testing.assert_allclose(np.maximum(I - strikes, 0), np.maximum(detrended - 6.0, 0))
+
+
+def test_implied_slope_of_cold_day_count_is_negative_under_warming():
+    from weather_derivatives.pricing import hdd, period_index
+    from weather_derivatives.trend import implied_index_slope
+
+    s = _synthetic()
+    b = implied_index_slope(s, fit_seasonal_trend(s), lambda t: period_index(hdd(t)))
+    assert b < 0
+
+
+def test_strikes_reject_fit_and_slope_together():
+    I = pd.Series([30.0, 31.0, 29.0], index=[2015, 2016, 2017])
+    with pytest.raises(ValueError):
+        trend_adjusted_strikes(30.0, I, 2025, fit=fit_linear_trend(I), slope=-1.0)
