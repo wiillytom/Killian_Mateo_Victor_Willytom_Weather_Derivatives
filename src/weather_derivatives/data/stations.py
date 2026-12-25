@@ -13,6 +13,7 @@ INPUT_DIR = PROJECT_ROOT / "WeatherDerivatives"
 
 #: Météo-France stations with their 2020 gas-consumption ratios (%), used for the temperature index.
 GAS_STATIONS_FILE = INPUT_DIR / "weather_stations_coordinates_2020.xlsx"
+WIND_STATIONS_FILE = INPUT_DIR / "french_wind_power_distribution.xlsx"
 
 STATION_COLUMNS = ["name", "code", "ratio", "lon", "lat"]
 
@@ -63,3 +64,27 @@ def _find_header_row(raw: pd.DataFrame, marker: str) -> int:
         if any(str(v).strip() == marker for v in row.values):
             return int(i)
     raise ValueError(f"No header row containing {marker!r}.")
+
+def load_wind_stations(path: str | Path = WIND_STATIONS_FILE, coordinates_path: str | Path = GAS_STATIONS_FILE) -> pd.DataFrame:
+    """Wind stations and their weights, same columns as :func:`load_gas_stations`.
+
+    ``ratio`` is the share (%) of national wind generation. The wind file has no coordinates, so
+    ``lon`` and ``lat`` come from the gas station file, matched on the Météo-France code.
+    """
+    raw = pd.read_excel(path, header=None)
+    header = _find_header_row(raw, "Station Code")
+    table = raw.iloc[header + 1:].copy()
+    table.columns = [str(c).strip() for c in raw.iloc[header]]
+    table = table[pd.to_numeric(table["Station Code"], errors="coerce").notna()]  # drops the Total row
+
+    wind = pd.DataFrame({
+        "code": pd.to_numeric(table["Station Code"]).astype("int64").astype(str),
+        "ratio": pd.to_numeric(table["National Generation Share (%)"]).astype("float64"),
+    })
+    coordinates = load_gas_stations(coordinates_path)[["name", "code", "lon", "lat"]]
+    out = wind.merge(coordinates, on="code", how="left", validate="one_to_one")
+
+    missing = out.loc[out["lon"].isna(), "code"].tolist()
+    if missing:
+        raise ValueError(f"No coordinates for wind stations {missing}.")
+    return out[STATION_COLUMNS]
