@@ -17,6 +17,7 @@ import pandas as pd
 
 #: HDD threshold of the project guide: a day counts when its mean temperature is below 5 °C.
 HDD_THRESHOLD = 5.0
+WS_THRESHOLD = 8.0
 Q1_MONTHS = (1, 2, 3)
 
 
@@ -30,6 +31,13 @@ def hdd(temperature: pd.Series, threshold: float = HDD_THRESHOLD) -> pd.Series:
     out.name = f"HDD (T < {threshold:g} °C)"
     return out
 
+def wind_vector(wind_speed: pd.Series, threshold: float = WS_THRESHOLD) -> pd.Series:
+   """
+   Wind vector of the guide: 1 on a day whose mean wind speed is below ``threshold``, else 0.
+   """
+   out = (wind_speed < threshold).astype("float64").where(wind_speed.notna())
+   out.name = f"Wind (WS < {threshold:g} m/s)"
+   return out
 
 def period_index(daily: pd.Series, months: Iterable[int] = Q1_MONTHS, how: str = "sum") -> pd.Series:
     """One value per year: ``daily`` reduced (``sum`` or ``mean``) over the given calendar months.
