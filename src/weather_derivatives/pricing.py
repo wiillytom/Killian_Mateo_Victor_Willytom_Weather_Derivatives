@@ -33,10 +33,12 @@ def hdd(temperature: pd.Series, threshold: float = HDD_THRESHOLD) -> pd.Series:
 
 def wind_vector(wind_speed: pd.Series, threshold: float = WS_THRESHOLD) -> pd.Series:
    """
-   Wind vector of the guide: 1 on a day whose mean wind speed is below ``threshold``, else 0.
+   Wind vector of the guide: 1 on a day whose mean wind speed is above ``threshold``, else 0.
+
+   Inequality more logical in this direction as 'natural' risk for wind 
    """
-   out = (wind_speed < threshold).astype("float64").where(wind_speed.notna())
-   out.name = f"Wind (WS < {threshold:g} m/s)"
+   out = (wind_speed > threshold).astype("float64").where(wind_speed.notna())
+   out.name = f"Wind (WS > {threshold:g} m/s)"
    return out
 
 def period_index(daily: pd.Series, months: Iterable[int] = Q1_MONTHS, how: str = "sum") -> pd.Series:
