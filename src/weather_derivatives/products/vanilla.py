@@ -11,13 +11,17 @@ import pandas as pd
 
 from ..data import Aggregation, DataSource, MeteoVariable
 from ..data.indices import weighted_index
-from ..data.stations import GAS_STATIONS_FILE, INPUT_DIR, load_gas_stations
+from ..data.stations import (
+    GAS_STATIONS_FILE,
+    WIND_STATIONS_FILE,
+    load_gas_stations,
+    load_wind_stations,
+)
 from ..domain.location import as_locations
 from ..pricing import BurnPrice, burn_price, call_payoff, put_payoff
 from ..trend import TrendFit, detrend, fit_linear_trend, fit_seasonal_trend, trend_adjusted_strikes
 
 IndexFunction = Callable[[pd.Series], pd.Series]
-WIND_FILE = INPUT_DIR / "french_wind_power_distribution.xlsx"
 
 
 @dataclass(frozen=True)
@@ -37,8 +41,10 @@ class PricingResult:
         return float((self.details["payoff"] > 0).mean())
 
 
-def _solve_strike(values: pd.Series, kind: str, rate: float) -> float:
-    """Pick the midpoint of the gap separating paying and non-paying years."""
+def _solve_strike(values: pd.Series, kind: str, rate: float, strike_rule: str) -> float:
+    """Split the ordered sample into paying and non-paying years."""
+    if strike_rule not in ("midpoint", "boundary"):
+        raise ValueError("Choose 'midpoint' or 'boundary' for strike_rule.")
     n = len(values)
     if not 0 < rate < 1:
         raise ValueError("Choose a target hit rate strictly between 0 and 1.")
@@ -52,6 +58,9 @@ def _solve_strike(values: pd.Series, kind: str, rate: float) -> float:
     low, high = ordered[split - 1], ordered[split]
     if low == high:
         raise ValueError(f"Tied values at {low:g} make exactly {hits} paying years impossible.")
+    if strike_rule == "boundary":
+        # A value exactly at the strike pays zero. Question 3 uses this rule for the put.
+        return float(high if kind == "put" else low)
     return float((low + high) / 2)
 
 
@@ -90,13 +99,10 @@ class vanilla_weather_derivatives:
         return cls(stations, weights=stations.set_index("name")["ratio"], **kwargs)
 
     @classmethod
-    def from_wind_stations(cls, path=WIND_FILE, *, coordinates=GAS_STATIONS_FILE, **kwargs):
-        """Join the wind shares to the coordinate table by station code."""
-        wind = pd.read_excel(path, header=3).dropna(subset=["Station Code"])
-        codes = wind["Station Code"].astype("int64").astype(str)
-        stations = load_gas_stations(coordinates).set_index("code").loc[codes].copy()
-        stations["share"] = wind["National Generation Share (%)"].to_numpy()
-        return cls(stations, weights=stations.set_index("name")["share"], **kwargs)
+    def from_wind_stations(cls, path=WIND_STATIONS_FILE, *, coordinates=GAS_STATIONS_FILE, **kwargs):
+        """Use the wind stations and generation shares from Question 3."""
+        stations = load_wind_stations(path, coordinates_path=coordinates)
+        return cls(stations, weights=stations.set_index("name")["ratio"], **kwargs)
 
     @property
     def years(self) -> range:
@@ -147,11 +153,19 @@ class vanilla_weather_derivatives:
         return self._price("put", values, notional, trend, index_fn, strike=strike)
 
     def price_optimized(self, kind: str, values: pd.Series, target_hit_rate: float, notional: float, *,
-                        trend="none", index_fn: IndexFunction | None = None) -> PricingResult:
-        """Choose the strike for an exact historical frequency of positive payoffs."""
-        return self._price(kind, values, notional, trend, index_fn, rate=target_hit_rate)
+                        trend="none", index_fn: IndexFunction | None = None,
+                        strike_rule: str = "midpoint") -> PricingResult:
+        """Choose a strike giving the requested fraction of positive historical payoffs.
 
-    def _price(self, kind, values, notional, trend, index_fn, *, strike=None, rate=None):
+        "midpoint" takes the middle of the gap between paying and non-paying years.
+        "boundary" takes the lowest non-paying count for a put (Question 3)
+        or the highest non-paying count for a call.
+        """
+        return self._price(kind, values, notional, trend, index_fn,
+                           rate=target_hit_rate, strike_rule=strike_rule)
+
+    def _price(self, kind, values, notional, trend, index_fn, *, strike=None, rate=None,
+               strike_rule="midpoint"):
         if kind not in ("call", "put"):
             raise ValueError("Choose 'call' or 'put'.")
         if trend not in ("none", "strike", "underlying"):
@@ -181,7 +195,7 @@ class vanilla_weather_derivatives:
         if trend == "strike":
             offsets = trend_adjusted_strikes(0.0, yearly, self.target_year)
         if rate is not None:
-            strike = _solve_strike(yearly - offsets, kind, rate)
+            strike = _solve_strike(yearly - offsets, kind, rate, strike_rule)
         if strike is None or not np.isfinite(strike):
             raise ValueError("Supply a finite strike or a target hit rate.")
 

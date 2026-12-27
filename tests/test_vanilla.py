@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from weather_derivatives import DataSource
+from weather_derivatives.data.stations import load_wind_stations
 from weather_derivatives.pricing import hdd, period_index
 from weather_derivatives.products import vanilla_weather_derivatives
 from weather_derivatives.trend import detrend, fit_seasonal_trend
@@ -48,6 +49,27 @@ def test_three_out_of_ten(book, kind, strike):
     assert result.hit_rate == 0.30
     assert (result.details.payoff > 0).sum() == 3
     assert result.price == pytest.approx(450_000 + .2 * np.std(result.details.payoff, ddof=1))
+
+
+def test_question_3_wind_put():
+    wind = vanilla_weather_derivatives.from_wind_stations(NY=10, target_year=2026)
+    # Annual wind-day counts reported in Question 3(c), 2016 through 2025.
+    days = pd.Series([45, 52, 54, 64, 80, 54, 55, 72, 54, 29], index=wind.years)
+    put = wind.price_optimized("put", days, 0.30, 500_000, strike_rule="boundary")
+    assert put.strike == 54 and put.hit_rate == 0.30
+    payouts = put.details["payoff"]
+    assert payouts[payouts > 0].to_dict() == {2016: 4_500_000, 2017: 1_000_000, 2025: 12_500_000}
+    assert round(put.price, 2) == 2_603_049.74
+    midpoint = wind.price_optimized("put", days, 0.30, 500_000)
+    assert midpoint.strike == 53 and midpoint.hit_rate == put.hit_rate
+    assert round(midpoint.price, 2) == 2_418_909.76
+
+
+def test_boundary_call_and_invalid_rule(book, counts):
+    call = book.price_optimized("call", counts, 0.30, 1_000, strike_rule="boundary")
+    assert call.strike == 32 and call.hit_rate == 0.30
+    with pytest.raises(ValueError, match="strike_rule"):
+        book.price_optimized("call", counts, 0.30, 1_000, strike_rule="unknown")
 
 
 def test_rate_applies_after_strike_adjustment(book, counts):
@@ -100,6 +122,7 @@ def test_project_station_weights():
     wind = vanilla_weather_derivatives.from_wind_stations(target_year=2026)
     assert len(gas.locations) == 35 and len(wind.locations) == 10
     assert wind.weights.sum() == pytest.approx(100)
+    pd.testing.assert_series_equal(wind.weights, load_wind_stations().set_index("name")["ratio"])
     assert wind.weights["LILLE-LESQUIN"] == 21.5
     assert gas.locations["LILLE-LESQUIN"] == wind.locations["LILLE-LESQUIN"]
 
