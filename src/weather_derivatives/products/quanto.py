@@ -4,38 +4,48 @@ Quanto weather derivatives: payoff on a temperature index and the PEG gas price.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pandas as pd
 
-from ..config import LOCAL_TZ
-from ..data.stations import INPUT_DIR
+from .quanto_utils import season_year, select_season
 
-PEG_SPOT_FILE = INPUT_DIR / "peg_spot.csv"
+REFERENCE_MONTH = {"winter": 9, "summer": 3}  # Last month before the season starts
 
-def load_peg_spot(path: str | Path = PEG_SPOT_FILE) -> pd.DataFrame:
+def reference_price(price: pd.Series, season: str) -> pd.Series:
     """
-    Daily PEG spot prices. Columns: ``datetime`` (naive local date) and ``price`` (€/MWh).
+    Price level known just before each season: mean of September (winter) or March (summer).
 
-    The file stamps each day at 22:00 or 23:00 UTC, which is midnight in Paris. Converting to
-    local time gives the right date; reading the stamp as is would shift every price by one day.
+    ARGS:
+    price: pd.Series      ->    Daily gas price indexed by date (€/MWh)
+    season: str           ->    "winter" or "summer"
+
+    RETURNS:
+    return: pd.Series     ->    One reference price per season year (Sep 2016 -> winter 2017)
     """
 
-    raw = pd.read_csv(path, sep=";")
-    raw.columns = ["datetime", "price"]
-    utc = pd.to_datetime(raw["datetime"], utc=True)
+    days = price[price.index.month == REFERENCE_MONTH[season]]
+    reference = days.groupby(days.index.year).mean()
 
-    # UTC -> Paris time, then drop the time zone and keep only the date (e.g. 2014-12-31 23:00 UTC -> 2015-01-01)
-    raw["datetime"] = utc.dt.tz_convert(LOCAL_TZ).dt.tz_localize(None).dt.normalize()
+    if season == "winter":
+        reference.index = reference.index + 1
+        
+    return reference.rename_axis("season_year")
 
-    out = raw.sort_values("datetime").reset_index(drop=True)
 
-    # Data validation
-    expected = pd.date_range(out["datetime"].iloc[0], out["datetime"].iloc[-1], freq="D")
+def rebase_prices(price: pd.Series, season: str, years: range, target_level: float) -> pd.Series:
+    """
+    Bring past prices to today's level: price / reference of its season * target_level.
 
-    if len(out) != len(expected) or (out["datetime"] != expected).any():
-        raise ValueError(f"{Path(path).name}: missing or duplicate days.")
-    if out["price"].isna().any():
-        raise ValueError(f"{Path(path).name}: missing prices.")
-    
-    return out
+    ARGS:
+    price: pd.Series        ->    Daily gas price indexed by date
+    season: str             ->    "winter" or "summer"
+    years: range            ->    Season years to keep
+    target_level: float     ->    Reference price of the contract being priced 
+
+    RETURNS:
+    return: pd.Series       ->    Rebased daily prices of the selected seasons
+    """
+
+    selected = select_season(price, season, years)
+    reference = reference_price(price, season).reindex(season_year(selected.index)).to_numpy()
+
+    return selected / reference * target_level
