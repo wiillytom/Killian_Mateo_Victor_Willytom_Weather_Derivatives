@@ -9,7 +9,7 @@ import pandas as pd
 from .quanto_utils import SEASON_MONTHS, daily_normals, rebase_prices, reference_price, season_year, select_season
 from ..pricing import BurnPrice, burn_price, call_payoff, put_payoff
 
-MONEYNESS = {"winter": 1.10, "summer": 0.90}  # Price strike in % of the reference price
+DEFAULT_MONEYNESS = {"winter": 1.10, "summer": 0.90}  # Price strike in % of the reference price
 
 def _season_start(season: str, year: int) -> pd.Timestamp:
     """
@@ -40,11 +40,14 @@ class quanto_weather_derivatives:
     years: range                 ->    Past season years used for pricing
     notional: float              ->    € per °C and per €/MWh
     vol_factor: float            ->    Weight of the standard deviation in the price
+    moneyness: float | None      ->    Price strike / reference price, by default 1.10 (winter) or 0.90 (summer)
     target_level: float | None   ->    Price level of the contract, by default the reference of its season
     """
 
     def __init__(self, temperature: pd.Series, prices: pd.DataFrame, season: str, years: range,
-                 notional: float = 10_000, vol_factor: float = 0.2, target_level: float | None = None):
+                 notional: float = 10_000, vol_factor: float = 0.2, moneyness: float | None = None,
+                 target_level: float | None = None):
+        
         self.season = season
         self.years = years
         self.contract_year = years.stop
@@ -59,7 +62,8 @@ class quanto_weather_derivatives:
                 raise ValueError(f"No reference price for {season} {self.contract_year}: give target_level.")
             target_level = reference.loc[self.contract_year]
         self.price = rebase_prices(raw_price, season, years, target_level)
-        self.price_strike = MONEYNESS[season] * target_level
+        self.moneyness = DEFAULT_MONEYNESS[season] if moneyness is None else moneyness
+        self.price_strike = self.moneyness * target_level
 
         # Temperature leg: normals only use data known before the contract starts
         start = _season_start(season, self.contract_year)
