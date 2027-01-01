@@ -15,7 +15,7 @@ def reference_price(price: pd.Series, season: str) -> pd.Series:
     Price level known just before each season: mean of September (winter) or March (summer).
 
     ARGS:
-    price: pd.Series      ->    Daily gas price indexed by date (€/MWh)
+    price: pd.Series      ->    Daily gas price indexed by date
     season: str           ->    "winter" or "summer"
 
     RETURNS:
@@ -49,3 +49,41 @@ def rebase_prices(price: pd.Series, season: str, years: range, target_level: flo
     reference = reference_price(price, season).reindex(season_year(selected.index)).to_numpy()
 
     return selected / reference * target_level
+
+def daily_normals(temperature: pd.Series, window: int = 31) -> pd.Series:
+    """
+    Normal temperature of each day of the year: historical mean, smoothed over ``window`` days
+    The smoothing wraps around the year end, so late December and early January join up
+
+    ARGS:
+    temperature: pd.Series    ->    Daily temperature indexed by date 
+    window: int               ->    Smoothing window in days (odd number)
+
+    RETURNS:
+    return: pd.Series         ->    Normal temperature indexed by day of year, 1 to 366 
+    """
+
+    by_day = temperature.groupby(temperature.index.dayofyear).mean()
+    half = window // 2
+    padded = pd.concat([by_day.iloc[-half:], by_day, by_day.iloc[:half]])
+    
+    return padded.rolling(window, center=True).mean().iloc[half:-half]
+
+
+def temperature_strikes(index: pd.DatetimeIndex, normals: pd.Series, delta: float, season: str) -> pd.Series:
+    """
+    One temperature strike per day: normal - delta in winter, normal + delta in summer
+
+    ARGS:
+    index: pd.DatetimeIndex    ->    Days that need a strike
+    normals: pd.Series         ->    Output of daily_normals
+    delta: float               ->    Distance to the normal 
+    season: str                ->    "winter" or "summer"
+
+    RETURNS:
+    return: pd.Series          ->    Temperature strike of each day
+    """
+
+    sign = -1 if season == "winter" else 1
+
+    return pd.Series(normals.loc[index.dayofyear].to_numpy() + sign * delta, index=index)
