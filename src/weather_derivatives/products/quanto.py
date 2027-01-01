@@ -7,6 +7,7 @@ from __future__ import annotations
 import pandas as pd
 
 from .quanto_utils import season_year, select_season
+from ..pricing import call_payoff, put_payoff
 
 REFERENCE_MONTH = {"winter": 9, "summer": 3}  # Last month before the season starts
 
@@ -66,7 +67,7 @@ def daily_normals(temperature: pd.Series, window: int = 31) -> pd.Series:
     by_day = temperature.groupby(temperature.index.dayofyear).mean()
     half = window // 2
     padded = pd.concat([by_day.iloc[-half:], by_day, by_day.iloc[:half]])
-    
+
     return padded.rolling(window, center=True).mean().iloc[half:-half]
 
 
@@ -87,3 +88,30 @@ def temperature_strikes(index: pd.DatetimeIndex, normals: pd.Series, delta: floa
     sign = -1 if season == "winter" else 1
 
     return pd.Series(normals.loc[index.dayofyear].to_numpy() + sign * delta, index=index)
+
+def quanto_payoff(temperature: pd.Series, price: pd.Series, temp_strike: pd.Series, price_strike: float,
+                  season: str, notional: float = 10_000) -> pd.Series:
+    """
+    Daily quanto payoff: notional * temperature leg * price leg
+    Winter pays when it is cold and gas is expensive, summer when it is hot and gas is cheap
+
+    ARGS:
+    temperature: pd.Series    ->    Daily temperature
+    price: pd.Series          ->    Rebased daily gas price, same dates 
+    temp_strike: pd.Series    ->    Temperature strike of each day
+    price_strike: float       ->    Price strike 
+    season: str               ->    "winter" or "summer"
+    notional: float           ->    € per °C and per €/MWh
+
+    RETURNS:
+    return: pd.Series         ->    Payoff of each day
+    """
+
+    if season == "winter":
+        temp_leg = put_payoff(temperature, temp_strike, 1)
+        price_leg = call_payoff(price, price_strike, 1)
+    else:
+        temp_leg = call_payoff(temperature, temp_strike, 1)
+        price_leg = put_payoff(price, price_strike, 1)
+
+    return notional * temp_leg * price_leg
