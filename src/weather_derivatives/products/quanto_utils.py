@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 
 from ..config import LOCAL_TZ
 from ..data.stations import INPUT_DIR

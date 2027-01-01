@@ -5,11 +5,12 @@ Quanto weather derivatives: payoff on a temperature index and the PEG gas price.
 from __future__ import annotations
 
 import pandas as pd
+import numpy as np
 
 from .quanto_utils import SEASON_MONTHS, daily_normals, rebase_prices, reference_price, season_year, select_season
 from ..pricing import BurnPrice, burn_price, call_payoff, put_payoff
 
-DEFAULT_MONEYNESS = {"winter": 1.10, "summer": 0.90}  # Price strike in % of the reference price
+DEFAULT_MONEYNESS = {"winter": 1.10, "summer": 0.90} 
 
 def _season_start(season: str, year: int) -> pd.Timestamp:
     """
@@ -33,7 +34,7 @@ class quanto_weather_derivatives:
     The contract covers the season right after ``years``: range(2016, 2026) prices season 2026
     Temperature strikes depend on delta (distance to the normal), so delta is given to each method
 
-    ARGS:
+    ATTRIBUTES:
     temperature: pd.Series       ->    Daily temperature indexed by date
     prices: pd.DataFrame         ->    Raw gas prices, columns "datetime" and "price"
     season: str                  ->    "winter" (Oct-Mar) or "summer" (Apr-Sep)
@@ -140,3 +141,43 @@ class quanto_weather_derivatives:
         """
 
         return burn_price(self.monthly_table(delta).sum(axis=1), k=self.__vol_factor)
+
+    def bootstrap_payoffs(self, delta: float, n_sims: int = 10_000, seed: int = 67) -> np.ndarray:
+        """
+        Fake season payoffs: each month is drawn from a random past year, then the months are summed
+        Months are assumed independent, but each one keeps its realised temperature and price days
+
+        ARGS:
+        delta: float            ->    Distance to the normal
+        n_sims: int             ->    Number of fake seasons
+        seed: int               ->    Random seed, so the price can be reproduced
+
+        RETURNS:
+        return: np.ndarray      ->    Payoff of each fake season
+        """
+
+        table = self.monthly_table(delta).to_numpy()
+        n_years, n_months = table.shape
+
+        rng = np.random.default_rng(seed)
+        drawn_years = rng.integers(0, n_years, size=(n_sims, n_months))  # One random year per month
+
+        return table[drawn_years, np.arange(n_months)].sum(axis=1)
+
+    def bootstrap(self, delta: float, n_sims: int = 10_000, seed: int = 67) -> BurnPrice:
+        """
+        Bootstrap Monte-Carlo price: same formula as the burn analysis, on real + fake seasons
+
+        ARGS:
+        delta: float           ->    Distance to the normal
+        n_sims: int            ->    Number of fake seasons
+        seed: int              ->    Random seed
+
+        RETURNS:
+        return: BurnPrice      ->    Mean, std and price of the real and fake season payoffs
+        """
+
+        real = self.monthly_table(delta).sum(axis=1)
+        fake = self.bootstrap_payoffs(delta, n_sims, seed)
+
+        return burn_price(np.concatenate([real, fake]), k=self.__vol_factor)
